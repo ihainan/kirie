@@ -1,122 +1,186 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useState } from 'react';
 
-function App() {
-  const [count, setCount] = useState(0)
+import { createJob, deleteJob, jobModelUrl, listJobs, type JobRecord } from './api/client.ts';
+import { PlayerView } from './components/PlayerView.tsx';
+import { ProgressView } from './components/ProgressView.tsx';
+import { SettingsModal } from './components/SettingsModal.tsx';
+import { UploadView } from './components/UploadView.tsx';
+import { MESSAGES } from './i18n/messages.ts';
+import { loadSettings, saveSettings, type KirieSettings } from './storage/settings.ts';
+
+type ViewState =
+  | { kind: 'home' }
+  | { kind: 'progress'; jobId: string }
+  | { kind: 'player'; modelUrl: string; title: string; jobId: string | null };
+
+export function App() {
+  const [settings, setSettings] = useState<KirieSettings>(() => loadSettings());
+  const [view, setView] = useState<ViewState>({ kind: 'home' });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const t = MESSAGES[settings.locale];
+
+  useEffect(() => {
+    document.documentElement.lang = settings.locale === 'zh' ? 'zh-CN' : 'en';
+  }, [settings.locale]);
+
+  useEffect(() => {
+    if (view.kind !== 'home') return;
+    let cancelled = false;
+    listJobs()
+      .then((list) => {
+        if (!cancelled) setJobs(list);
+      })
+      .catch(() => {
+        // Backend might be offline when viewing demo
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view.kind]);
+
+  const updateSettings = (next: KirieSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  };
+
+  const toggleLocale = () => {
+    const nextLocale = settings.locale === 'zh' ? 'en' : 'zh';
+    updateSettings({ ...settings, locale: nextLocale });
+  };
+
+  const handleSelectFile = async (file: File) => {
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const { id } = await createJob({
+        file,
+        baseUrl: settings.baseUrl,
+        apiKey: settings.apiKey,
+        imageModel: settings.imageModel,
+        llmModel: settings.llmModel,
+      });
+      setView({ kind: 'progress', jobId: id });
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleTryDemo = () => {
+    setView({
+      kind: 'player',
+      modelUrl: '/demo/model.json',
+      title: t.demoTitle,
+      jobId: null,
+    });
+  };
+
+  const handleOpenJob = (job: JobRecord) => {
+    if (job.status === 'done' && job.hasModel) {
+      setView({
+        kind: 'player',
+        modelUrl: jobModelUrl(job.id),
+        title: job.filename || job.id,
+        jobId: job.id,
+      });
+    } else {
+      setView({ kind: 'progress', jobId: job.id });
+    }
+  };
+
+  const handleDeleteJob = async (jobId: string) => {
+    try {
+      await deleteJob(jobId);
+      setJobs((prev) => prev.filter((j) => j.id !== jobId));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleJobDone = useCallback((job: JobRecord) => {
+    setView({
+      kind: 'player',
+      modelUrl: jobModelUrl(job.id),
+      title: job.filename || job.id,
+      jobId: job.id,
+    });
+  }, []);
+
+  const handleBackHome = useCallback(() => {
+    setUploadError(null);
+    setView({ kind: 'home' });
+  }, []);
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
+    <div className={`app-root ${view.kind === 'player' ? 'app-root-player' : ''}`}>
+      <header className="app-header">
+        <button type="button" className="brand-btn" onClick={handleBackHome}>
+          {t.appTitle}
         </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
+        <div className="header-actions">
+          <button type="button" className="btn btn-ghost" onClick={toggleLocale}>
+            {t.languageSwitch}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setSettingsOpen(true)}>
+            {t.settings}
+          </button>
         </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+      </header>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+      {view.kind === 'home' && (
+        <UploadView
+          t={t}
+          hasApiKey={Boolean(settings.apiKey.trim())}
+          jobs={jobs}
+          uploading={uploading}
+          error={uploadError}
+          onSelectFile={handleSelectFile}
+          onTryDemo={handleTryDemo}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenJob={handleOpenJob}
+          onDeleteJob={handleDeleteJob}
+        />
+      )}
+
+      {view.kind === 'progress' && (
+        <ProgressView
+          jobId={view.jobId}
+          settings={settings}
+          t={t}
+          onJobDone={handleJobDone}
+          onBack={handleBackHome}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
+
+      {view.kind === 'player' && (
+        <PlayerView
+          modelUrl={view.modelUrl}
+          title={view.jobId === null ? t.demoTitle : view.title}
+          jobId={view.jobId}
+          settings={settings}
+          t={t}
+          onBack={handleBackHome}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          open={settingsOpen}
+          settings={settings}
+          t={t}
+          onChange={updateSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+    </div>
+  );
 }
 
-export default App
+export default App;
