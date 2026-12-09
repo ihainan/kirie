@@ -1,0 +1,219 @@
+{
+  "format": "kirie-model",
+  "version": 1,
+  "canvas": {
+    "width": 1536,
+    "height": 2048
+  },
+  "parts": [
+    {
+      "id": "hair_tail_left",
+      "file": "parts/hair_tail_left.png",
+      "rect": [
+        957,
+        260,
+        402,
+        1267
+      ],
+      "group": "head",
+      "order": 2,
+      "depth": -0.3,
+      "variantOf": null
+    },
+    {
+      "id": "hair_tail_right",
+      "file": "parts/hair_tail_right.png",
+      "rect": [
+        176,
+        150,
+        509,
+        1381
+      ],
+      "group": "head",
+      "order": 3,
+      "depth": -0.3,
+      "variantOf": null
+    },
+    {
+      "id": "body",
+      "file": "parts/body.png",
+      "rect": [
+        263,
+        694,
+        1010,
+        1354
+      ],
+      "group": "body",
+      "order": 6,
+      "depth": 0.0,
+      "variantOf": null
+    },
+    {
+      "id": "face_base",
+      "file": "parts/face_base.png",
+      "rect": [
+        535,
+        253,
+        466,
+        483
+      ],
+      "group": "head",
+      "order": 7,
+      "depth": 0.3,
+      "variantOf": null
+    },
+    {
+      "id": "eye_left",
+      "file": "parts/eye_left.png",
+      "rect": [
+        812,
+        472,
+        132,
+        90
+      ],
+      "group": "head",
+      "order": 8,
+      "depth": 0.6,
+      "variantOf": null
+    },
+    {
+      "id": "eye_right",
+      "file": "parts/eye_right.png",
+      "rect": [
+        592,
+        472,
+        131,
+        91
+      ],
+      "group": "head",
+      "order": 9,
+      "depth": 0.6,
+      "variantOf": null
+    },
+    {
+      "id": "eyes_closed",
+      "file": "parts/eyes_closed.png",
+      "rect": [
+        603,
+        509,
+        329,
+        38
+      ],
+      "group": "head",
+      "order": 9,
+      "depth": 0.6,
+      "variantOf": [
+        "eye_left",
+        "eye_right"
+      ]
+    },
+    {
+      "id": "brows",
+      "file": "parts/brows.png",
+      "rect": [
+        599,
+        427,
+        336,
+        23
+      ],
+      "group": "head",
+      "order": 10,
+      "depth": 0.6,
+      "variantOf": null
+    },
+    {
+      "id": "mouth",
+      "file": "parts/mouth.png",
+      "rect": [
+        738,
+        650,
+        60,
+        12
+      ],
+      "group": "head",
+      "order": 11,
+      "depth": 0.6,
+      "variantOf": null
+    },
+    {
+      "id": "mouth_open",
+      "file": "parts/mouth_open.png",
+      "rect": [
+        728,
+        630,
+        79,
+        66
+      ],
+      "group": "head",
+      "order": 11,
+      "depth": 0.6,
+      "variantOf": "mouth"
+    },
+    {
+      "id": "front_hair",
+      "file": "parts/front_hair.png",
+      "rect": [
+        516,
+        138,
+        504,
+        655
+      ],
+      "group": "head",
+      "order": 13,
+      "depth": 0.8,
+      "variantOf": null
+    }
+  ],
+  "keypoints": {
+    "head_pivot": [
+      768.0,
+      727.0
+    ],
+    "eye_left_center": [
+      867.8,
+      516.1
+    ],
+    "eye_right_center": [
+      668.2,
+      516.1
+    ],
+    "mouth_center": [
+      768.0,
+      655.4
+    ],
+    "neck_base": [
+      768.0,
+      809.0
+    ],
+    "chest_center": [
+      768.0,
+      1085.4
+    ],
+    "hair_tail_left_root": [
+      1158.0,
+      260.0
+    ],
+    "hair_tail_right_root": [
+      430.5,
+      150.0
+    ]
+  },
+  "headBox": [
+    491.5,
+    139.3,
+    1044.5,
+    788.5
+  ],
+  "physics": {
+    "hair_tail_left": {
+      "stiffness": 0.08,
+      "damping": 0.9,
+      "gravity": 0.6
+    },
+    "hair_tail_right": {
+      "stiffness": 0.08,
+      "damping": 0.9,
+      "gravity": 0.6
+    }
+  }
+}
