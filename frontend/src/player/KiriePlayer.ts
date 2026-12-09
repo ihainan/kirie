@@ -10,7 +10,9 @@ import {
   computeMeshGrid,
   computeMouthCrossfade,
   computeNeckFollowOffset,
+  computeTailHeadTransform,
   getExpressionTargets,
+  isSpringTailPart,
   lerp,
   sampleMotionCurve,
   stepHairSpring,
@@ -388,7 +390,7 @@ export class KiriePlayer {
       sortedParts.map(async (part) => {
         const url = new URL(part.file, this.modelBaseUrl).href;
         const busted = cacheBust ? `${url}${url.includes('?') ? '&' : '?'}v=${cacheBust}` : url;
-        const tex = await Assets.load<Texture>({ src: busted, loadParser: 'loadTextures' });
+        const tex = await Assets.load<Texture>({ src: busted, parser: 'loadTextures' });
         return { part, tex };
       }),
     );
@@ -758,8 +760,24 @@ export class KiriePlayer {
             cy = mouthCenter[1] + (cy - mouthCenter[1]) * mouthFade.openScaleY;
           }
 
-          // Hair spring sway
-          if (hairSpring) {
+          const isSpringTail = Boolean(hairSpring) && isSpringTailPart(part.id);
+          if (isSpringTail) {
+            const tailMoved = computeTailHeadTransform(
+              cx,
+              cy,
+              hairRoot[0],
+              hairRoot[1],
+              hairLength,
+              faceCenterX,
+              faceCenterY,
+              faceRadius,
+              headPivot[0],
+              headPivot[1],
+              p.headAngleX,
+              p.headAngleY,
+              p.headAngleZ,
+              part.depth,
+            );
             const hOff = computeHairVertexOffset(
               cx,
               cy,
@@ -769,28 +787,43 @@ export class KiriePlayer {
               hairSpring.x,
               hairSpring.y,
             );
-            cx += hOff.dx;
-            cy += hOff.dy;
+            cx = tailMoved.x + hOff.dx + neckFollow.dx;
+            cy = tailMoved.y + hOff.dy + neckFollow.dy;
+          } else {
+            // Hair spring sway for non-tail hair (e.g. back_hair)
+            if (hairSpring) {
+              const hOff = computeHairVertexOffset(
+                cx,
+                cy,
+                hairRoot[0],
+                hairRoot[1],
+                hairLength,
+                hairSpring.x,
+                hairSpring.y,
+              );
+              cx += hOff.dx;
+              cy += hOff.dy;
+            }
+
+            // Head turn X/Y with depth parallax and spherical falloff
+            const turn = computeHeadTurnOffset(
+              cx,
+              cy,
+              faceCenterX,
+              faceCenterY,
+              faceRadius,
+              p.headAngleX,
+              p.headAngleY,
+              part.depth,
+            );
+            cx += turn.dx;
+            cy += turn.dy;
+
+            // Head tilt Z around head_pivot
+            const tilted = computeHeadTilt(cx, cy, headPivot[0], headPivot[1], p.headAngleZ);
+            cx = tilted.x + neckFollow.dx;
+            cy = tilted.y + neckFollow.dy;
           }
-
-          // Head turn X/Y with depth parallax and spherical falloff
-          const turn = computeHeadTurnOffset(
-            cx,
-            cy,
-            faceCenterX,
-            faceCenterY,
-            faceRadius,
-            p.headAngleX,
-            p.headAngleY,
-            part.depth,
-          );
-          cx += turn.dx;
-          cy += turn.dy;
-
-          // Head tilt Z around head_pivot
-          const tilted = computeHeadTilt(cx, cy, headPivot[0], headPivot[1], p.headAngleZ);
-          cx = tilted.x + neckFollow.dx;
-          cy = tilted.y + neckFollow.dy;
         }
 
         // Apply hop bounce to character layers

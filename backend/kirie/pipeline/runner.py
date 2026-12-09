@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import time
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,14 +16,17 @@ from PIL import Image
 
 from kirie.constants import (
     ANALYSIS_PROMPT,
+    DUPLICATE_OVERLAP_THRESHOLD,
     EMPTY_PIXEL_THRESHOLD,
     HEAD_PARTS,
     MAX_PART_CONCURRENCY,
     PART_ORDER,
     build_common_part_prompt,
+    build_exclusion_clause,
     build_special_descriptions,
 )
 from kirie.gemini import GeminiClient
+from kirie.pipeline.duplicates import compute_duplicate_share, detect_duplicated_layers
 from kirie.pipeline.exporter import export_model
 from kirie.pipeline.keying import choose_key_color
 from kirie.pipeline.normalize import make_head_crop, normalize_image
@@ -39,6 +43,7 @@ class PartSpec:
     part_id: str
     is_head_part: bool
     prompt_line: str
+    exclusion_line: str = ""
 
 
 class NonRiggableError(RuntimeError):
@@ -50,20 +55,23 @@ class NonRiggableError(RuntimeError):
         self.analysis = analysis
 
 
-def plan_part_jobs(analysis: dict[str, Any]) -> list[PartSpec]:
-    """Build the ordered list of raw part generation tasks from an analysis JSON."""
+def _extract_present_parts(analysis: dict[str, Any]) -> dict[str, str]:
     raw_parts = analysis.get("parts") or []
     present: dict[str, str] = {}
     for item in raw_parts:
         if isinstance(item, dict) and item.get("id"):
             present[str(item["id"])] = str(item.get("desc", ""))
+    return present
 
+
+def plan_part_jobs(analysis: dict[str, Any]) -> list[PartSpec]:
+    """Build the ordered list of raw part generation tasks from an analysis JSON."""
+    present = _extract_present_parts(analysis)
     special = build_special_descriptions(present)
     names = [pid for pid in present if pid not in ("eye_left", "eye_right")]
     if "eye_left" in present or "eye_right" in present:
         names.append("eyes")
 
-    # Add expression variant layers when eyes/mouth are present (or always as in probe)
     variants: list[str] = []
     if "eyes" in names:
         variants.append("eyes_closed")
@@ -77,11 +85,13 @@ def plan_part_jobs(analysis: dict[str, Any]) -> list[PartSpec]:
             continue
         seen.add(pid)
         desc = special.get(pid) or present.get(pid) or pid
+        exclusion_line = build_exclusion_clause(pid, present)
         specs.append(
             PartSpec(
                 part_id=pid,
                 is_head_part=(pid in HEAD_PARTS),
                 prompt_line=f"Requested part: {pid} = {desc}",
+                exclusion_line=exclusion_line,
             )
         )
     return specs
@@ -94,6 +104,15 @@ def _save_thumbnail(rgba: Image.Image, dest: Path, max_dim: int = 256) -> None:
     thumb = rgba.crop(bbox) if bbox else rgba.copy()
     thumb.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
     thumb.save(dest, format="PNG", optimize=True)
+
+
+def _compose_part_prompt(common_prompt: str, spec: PartSpec, extra_instruction: str | None = None) -> str:
+    lines = [common_prompt, spec.prompt_line]
+    if spec.exclusion_line:
+        lines.append(spec.exclusion_line)
+    if extra_instruction:
+        lines.append(extra_instruction)
+    return "\n".join(lines)
 
 
 async def _generate_and_key_part(
@@ -111,11 +130,12 @@ async def _generate_and_key_part(
     parts_dir: Path,
     keyed_dir: Path,
     thumbs_dir: Path,
+    extra_instruction: str | None = None,
 ) -> tuple[Image.Image, int, float]:
     """Generate a single raw part, key it, and regenerate once if it has < 20 opaque pixels."""
     src_img = head_path if spec.is_head_part else input_path
     aspect = "1:1" if spec.is_head_part else ratio
-    prompt = f"{common_prompt}\n{spec.prompt_line}"
+    prompt = _compose_part_prompt(common_prompt, spec, extra_instruction=extra_instruction)
 
     placed_img: Image.Image | None = None
     opaque_pixels = 0
@@ -251,6 +271,8 @@ async def run_pipeline(
 
     # Step 4: generate & key parts in parallel (concurrency limit = 4)
     specs = plan_part_jobs(analysis)
+    specs_by_id = {s.part_id: s for s in specs}
+    present_descs = _extract_present_parts(analysis)
     t0 = time.monotonic()
     await emit(
         "step_started",
@@ -320,7 +342,7 @@ async def run_pipeline(
         first_err = next(iter(part_errors.values()), "All parts failed to generate")
         raise RuntimeError(f"Part generation failed: {first_err}")
 
-    # Step 5: place (eye split)
+    # Step 5: place (eye split + cross-layer duplicate detection & single retry)
     t0 = time.monotonic()
     await emit("step_started", {"step": "place"})
     if "eyes" in keyed_layers:
@@ -340,11 +362,117 @@ async def run_pipeline(
         coverage_map.pop("eyes", None)
         pixcount_map.update(eye_pix)
         coverage_map.update(eye_cov)
+
+    warnings: list[dict[str, Any]] = []
+    detections = detect_duplicated_layers(keyed_layers)
+    if detections:
+        by_lower: dict[str, list[tuple[str, float]]] = defaultdict(list)
+        for finding in detections:
+            by_lower[finding.lower_part].append((finding.upper_part, finding.share))
+
+        for lower_id, dup_list in by_lower.items():
+            raw_target = "eyes" if lower_id in ("eye_left", "eye_right") else lower_id
+            spec = specs_by_id.get(raw_target)
+            if spec is None:
+                for upper_id, share in dup_list:
+                    warnings.append(
+                        {
+                            "part": lower_id,
+                            "duplicatedPart": upper_id,
+                            "share": share,
+                            "afterShare": share,
+                            "fixed": False,
+                        }
+                    )
+                continue
+
+            upper_descriptions = []
+            for upper_id, _share in dup_list:
+                desc = present_descs.get(upper_id, "").strip()
+                upper_descriptions.append(f"{upper_id} ({desc})" if desc else upper_id)
+            upper_names_str = ", ".join(upper_descriptions)
+            extra_instruction = (
+                f"CORRECTION: The previous version of {raw_target} erroneously included content belonging to "
+                f"separate upper layer(s): {upper_names_str}. Remove {upper_names_str} completely from "
+                f"{raw_target}; fill that area with flat {hex_key} or plausible occluded {raw_target} behind it."
+            )
+
+            pt0 = time.monotonic()
+            retry_ok = False
+            try:
+                new_img, new_opaque, new_cov = await _generate_and_key_part(
+                    client,
+                    image_model=image_model,
+                    spec=spec,
+                    common_prompt=common_prompt,
+                    input_path=input_path,
+                    head_path=head_path,
+                    ratio=norm.ratio,
+                    canvas_size=norm.canvas_size,
+                    head_box_px=head_box_px,
+                    key_name=key_name,
+                    parts_dir=parts_dir,
+                    keyed_dir=keyed_dir,
+                    thumbs_dir=thumbs_dir,
+                    extra_instruction=extra_instruction,
+                )
+                retry_ok = True
+            except Exception:
+                retry_ok = False
+
+            if retry_ok:
+                if raw_target == "eyes":
+                    eye_left, eye_right, eye_pix, eye_cov = split_eyes(
+                        new_img,
+                        analysis.get("keypoints") or {},
+                        norm.canvas_size,
+                    )
+                    eye_left.save(keyed_dir / "eye_left.png", format="PNG")
+                    eye_right.save(keyed_dir / "eye_right.png", format="PNG")
+                    _save_thumbnail(eye_left, thumbs_dir / "eye_left.png")
+                    _save_thumbnail(eye_right, thumbs_dir / "eye_right.png")
+                    keyed_layers["eye_left"] = eye_left
+                    keyed_layers["eye_right"] = eye_right
+                    pixcount_map.update(eye_pix)
+                    coverage_map.update(eye_cov)
+                else:
+                    keyed_layers[raw_target] = new_img
+                    pixcount_map[raw_target] = new_opaque
+                    coverage_map[raw_target] = new_cov
+                    await emit(
+                        "part_finished",
+                        {
+                            "part": raw_target,
+                            "elapsedMs": round((time.monotonic() - pt0) * 1000),
+                            "opaquePixels": new_opaque,
+                            "thumbnailUrl": f"/api/jobs/{job_id}/thumbnails/{raw_target}",
+                        },
+                    )
+
+            for upper_id, initial_share in dup_list:
+                after_share = (
+                    round(compute_duplicate_share(keyed_layers[lower_id], keyed_layers[upper_id]), 4)
+                    if retry_ok and lower_id in keyed_layers and upper_id in keyed_layers
+                    else initial_share
+                )
+                warnings.append(
+                    {
+                        "part": lower_id,
+                        "duplicatedPart": upper_id,
+                        "share": initial_share,
+                        "afterShare": after_share,
+                        "fixed": retry_ok and after_share <= DUPLICATE_OVERLAP_THRESHOLD,
+                    }
+                )
+
+        await emit("duplicate_warnings", {"warnings": warnings})
+
     await emit(
         "step_finished",
         {
             "step": "place",
             "elapsedMs": round((time.monotonic() - t0) * 1000),
+            "detail": f"{len(warnings)} duplicate warning(s)" if warnings else None,
         },
     )
 
@@ -377,6 +505,7 @@ async def run_pipeline(
         "model": model,
         "part_errors": part_errors,
         "coverage": coverage_map,
+        "warnings": warnings,
     }
 
 
@@ -413,17 +542,18 @@ async def regenerate_single_part(
 
     target_raw_part = "eyes" if part_id in ("eyes", "eye_left", "eye_right") else part_id
 
+    present = _extract_present_parts(analysis)
     specs = {s.part_id: s for s in plan_part_jobs(analysis)}
     if target_raw_part in specs:
         spec = specs[target_raw_part]
     else:
-        present = {str(p["id"]): str(p.get("desc", "")) for p in analysis.get("parts", []) if isinstance(p, dict)}
         special = build_special_descriptions(present)
         desc = special.get(target_raw_part) or present.get(target_raw_part) or target_raw_part
         spec = PartSpec(
             part_id=target_raw_part,
             is_head_part=(target_raw_part in HEAD_PARTS),
             prompt_line=f"Requested part: {target_raw_part} = {desc}",
+            exclusion_line=build_exclusion_clause(target_raw_part, present),
         )
 
     common_prompt = build_common_part_prompt(hex_key)
@@ -475,6 +605,19 @@ async def regenerate_single_part(
         recomposed_img=recomposed,
     )
 
+    # Re-evaluate duplicate warnings after regeneration
+    current_dups = detect_duplicated_layers(keyed_layers)
+    updated_warnings = [
+        {
+            "part": d.lower_part,
+            "duplicatedPart": d.upper_part,
+            "share": d.share,
+            "afterShare": d.share,
+            "fixed": False,
+        }
+        for d in current_dups
+    ]
+
     return {
         "jobId": job_id,
         "regeneratedPart": target_raw_part,
@@ -482,4 +625,5 @@ async def regenerate_single_part(
         "coverage": cov,
         "score": score,
         "model": model,
+        "warnings": updated_warnings,
     }

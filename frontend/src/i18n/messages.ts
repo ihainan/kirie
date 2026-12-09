@@ -53,6 +53,11 @@ export interface Messages {
   progressTitle: string;
   stepsHeading: string;
   partsProgressHeading: string;
+  warningsHeading: string;
+  duplicateNote: (duplicated: string, pct: number, fixed: boolean) => string;
+  statusNames: Record<string, string>;
+  paren: (inner: string | number) => string;
+  dateLocale: string;
   nonRiggableTitle: string;
   nonRiggableHint: string;
   jobFailedTitle: string;
@@ -141,6 +146,14 @@ const EN: Messages = {
   progressTitle: 'Rigging progress',
   stepsHeading: 'Pipeline steps',
   partsProgressHeading: 'Generated parts',
+  warningsHeading: 'Layer overlap warnings',
+  duplicateNote: (duplicated, pct, fixed) =>
+    fixed
+      ? `Contained a copy of ${duplicated} (${pct}% overlap); regenerated automatically`
+      : `Contains a copy of ${duplicated} (${pct}% overlap); try regenerating this part`,
+  paren: (inner) => ` (${inner})`,
+  dateLocale: 'en-US',
+  statusNames: { pending: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped' },
   nonRiggableTitle: 'Image cannot be rigged',
   nonRiggableHint: 'Stopped before image generation so no image quota was spent. Try a front-facing illustration.',
   jobFailedTitle: 'Job failed',
@@ -159,7 +172,7 @@ const EN: Messages = {
   motions: 'Motions',
   parameters: 'Parameters',
   parts: 'Parts',
-  tabControls: 'Expressions & Motions',
+  tabControls: 'Expressions',
   pointerFollow: 'Gaze',
   autoBlink: 'Blink',
   breathing: 'Breath',
@@ -283,6 +296,14 @@ const ZH: Messages = {
   progressTitle: '制作进度',
   stepsHeading: '流水线步骤',
   partsProgressHeading: '部件生成进度',
+  warningsHeading: '图层重叠警告',
+  duplicateNote: (duplicated, pct, fixed) =>
+    fixed
+      ? `曾混入${duplicated}的内容（重叠 ${pct}%），已自动重新生成`
+      : `混入了${duplicated}的内容（重叠 ${pct}%），建议重新生成该部件`,
+  paren: (inner) => `（${inner}）`,
+  dateLocale: 'zh-CN',
+  statusNames: { pending: '等待中', running: '进行中', done: '完成', failed: '失败', skipped: '已跳过' },
   nonRiggableTitle: '该图片无法自动绑定',
   nonRiggableHint: '已在图像生成前中止，未消耗生图额度，请更换正面角色立绘重试。',
   jobFailedTitle: '任务失败',
@@ -301,7 +322,7 @@ const ZH: Messages = {
   motions: '动作',
   parameters: '参数',
   parts: '部件',
-  tabControls: '表情与动作',
+  tabControls: '表情',
   pointerFollow: '视线',
   autoBlink: '自动眨眼',
   breathing: '呼吸',

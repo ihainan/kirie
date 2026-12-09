@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { jobExportZipUrl, regeneratePart } from '../api/client.ts';
+import { getJob, jobExportZipUrl, regeneratePart, type DuplicateWarning } from '../api/client.ts';
 import type { Messages } from '../i18n/messages.ts';
 import {
   DEFAULT_IDLE_CONFIG,
@@ -71,8 +71,24 @@ export function PlayerView({
   const [hiddenParts, setHiddenParts] = useState<Record<string, boolean>>({});
   const [regeneratingPart, setRegeneratingPart] = useState<string | null>(null);
   const [regenError, setRegenError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<DuplicateWarning[]>([]);
   const [rightTab, setRightTab] = useState<RightTab>('params');
   const [mobileTab, setMobileTab] = useState<MobileTab>('controls');
+
+  useEffect(() => {
+    if (!jobId) return;
+    let cancelled = false;
+    getJob(jobId)
+      .then((rec) => {
+        if (!cancelled) setWarnings(rec.warnings ?? []);
+      })
+      .catch(() => {
+        // Ignore if job metadata cannot be loaded
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -159,13 +175,14 @@ export function PlayerView({
     setRegeneratingPart(partId);
     setRegenError(null);
     try {
-      await regeneratePart({
+      const res = await regeneratePart({
         jobId,
         partId,
         baseUrl: settings.baseUrl,
         apiKey: settings.apiKey,
         imageModel: settings.imageModel,
       });
+      setWarnings(res.job.warnings ?? []);
       await playerRef.current?.load(modelUrl, String(Date.now()));
     } catch (err) {
       setRegenError(err instanceof Error ? err.message : 'Regeneration failed');
@@ -244,6 +261,14 @@ export function PlayerView({
     </div>
   );
 
+  const activeWarnings = jobId ? warnings : [];
+  const warningsByPart = new Map<string, DuplicateWarning[]>();
+  for (const w of activeWarnings) {
+    const list = warningsByPart.get(w.part) ?? [];
+    list.push(w);
+    warningsByPart.set(w.part, list);
+  }
+
   const renderPartsContent = () => (
     <div className="panel-section">
       <h3>{t.parts}</h3>
@@ -257,30 +282,45 @@ export function PlayerView({
         {(model?.parts ?? []).map((part) => {
           const isHidden = Boolean(hiddenParts[part.id]);
           const isRegen = regeneratingPart === part.id;
+          const partWarnings = warningsByPart.get(part.id) ?? [];
           return (
             <div key={part.id} className={`part-row ${isHidden ? 'part-row-hidden' : ''}`}>
-              <span className="part-row-name" title={part.id}>
-                {t.partNames[part.id] ?? part.id}
-              </span>
-              <div className="part-row-actions">
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-compact"
-                  onClick={() => togglePartVisible(part.id)}
-                >
-                  {isHidden ? t.showPart : t.hidePart}
-                </button>
-                {jobId && (
+              <div className="part-row-top">
+                <span className="part-row-name" title={part.id}>
+                  {t.partNames[part.id] ?? part.id}
+                </span>
+                <div className="part-row-actions">
                   <button
                     type="button"
-                    className="btn btn-secondary btn-compact"
-                    disabled={regeneratingPart !== null}
-                    onClick={() => handleRegeneratePart(part.id)}
+                    className="btn btn-ghost btn-compact"
+                    onClick={() => togglePartVisible(part.id)}
                   >
-                    {isRegen ? t.regenerating : t.regenerate}
+                    {isHidden ? t.showPart : t.hidePart}
                   </button>
-                )}
+                  {jobId && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-compact"
+                      disabled={regeneratingPart !== null}
+                      onClick={() => handleRegeneratePart(part.id)}
+                    >
+                      {isRegen ? t.regenerating : t.regenerate}
+                    </button>
+                  )}
+                </div>
               </div>
+              {partWarnings.map((w, idx) => (
+                <div
+                  key={`${w.duplicatedPart}-${idx}`}
+                  className={`part-row-warning ${w.fixed ? 'text-ok' : 'text-warn'}`}
+                >
+                  {t.duplicateNote(
+                    t.partNames[w.duplicatedPart] ?? w.duplicatedPart,
+                    Math.round(w.share * 100),
+                    w.fixed,
+                  )}
+                </div>
+              ))}
             </div>
           );
         })}
@@ -291,16 +331,21 @@ export function PlayerView({
   return (
     <div className="player-shell">
       <div className="player-toolbar">
-        <div className="toolbar-group">
+        <div className="toolbar-group toolbar-primary">
           <button type="button" className="btn btn-secondary" onClick={onBack}>
             {t.backHome}
           </button>
           <span className="toolbar-title" title={title}>
             {title}
           </span>
+          {jobId && (
+            <a className="btn btn-primary toolbar-download-mobile" href={jobExportZipUrl(jobId)} download>
+              {t.downloadModel}
+            </a>
+          )}
         </div>
 
-        <div className="toolbar-group toolbar-scroll">
+        <div className="toolbar-group toolbar-controls">
           <button
             type="button"
             className={`toggle-btn ${idle.pointerFollow ? 'toggle-btn-active' : ''}`}
@@ -344,7 +389,7 @@ export function PlayerView({
 
           <select
             aria-label={t.background}
-            className="control select-control"
+            className="control select-control toolbar-bg-select"
             value={bgMode}
             onChange={(e) => handleBackgroundChange(e.target.value as BackgroundMode)}
           >
@@ -363,7 +408,7 @@ export function PlayerView({
           </button>
 
           {jobId && (
-            <a className="btn btn-primary" href={jobExportZipUrl(jobId)} download>
+            <a className="btn btn-primary toolbar-download-desktop" href={jobExportZipUrl(jobId)} download>
               {t.downloadModel}
             </a>
           )}

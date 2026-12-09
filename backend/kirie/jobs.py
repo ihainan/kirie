@@ -126,6 +126,7 @@ class JobStore:
             "nonRiggableReason": None,
             "steps": [],
             "parts": {},
+            "warnings": [],
             "score": None,
             "analysisSummary": None,
             "hasModel": False,
