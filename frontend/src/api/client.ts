@@ -15,6 +15,14 @@ export interface JobPartRecord {
   thumbnailUrl?: string | null;
 }
 
+export interface DuplicateWarning {
+  part: string;
+  duplicatedPart: string;
+  share: number;
+  afterShare?: number;
+  fixed: boolean;
+}
+
 export interface JobRecord {
   id: string;
   status: 'queued' | 'running' | 'done' | 'failed';
@@ -28,6 +36,7 @@ export interface JobRecord {
   nonRiggableReason: string | null;
   steps: JobStepRecord[];
   parts: Record<string, JobPartRecord>;
+  warnings?: DuplicateWarning[];
   score: {
     mad_in_character: number;
     pct_pixels_off_gt40: number;

@@ -171,21 +171,94 @@ export function computeBodyDeform(
   const b = clamp(breath, 0, 1);
 
   // Shear toward neck for Body X
-  const shearX = Math.sin(leanRad) * span * 0.45 * weight;
+  const shearX = Math.sin(leanRad) * span * 0.9 * weight;
 
   // Breath: upper body scales vertically around waist by up to +2.8%
   const breathScaleY = 1 + b * 0.028;
   const dyBreath = y < waistY ? (y - waistY) * (breathScaleY - 1) : 0;
 
-  // Body Z twist: slight horizontal compression on one side of centerX
+  // Body Z twist: horizontal compression on one side of centerX
   const rx = x - centerX;
   const sideSign = rx * twistNorm > 0 ? 1 : 0;
-  const twistCompress = sideSign * Math.abs(twistNorm) * 0.09 * weight;
-  const twistShiftX = twistNorm * span * 0.04 * weight;
+  const twistCompress = sideSign * Math.abs(twistNorm) * 0.18 * weight;
+  const twistShiftX = twistNorm * span * 0.08 * weight;
 
   return {
     x: x + shearX - rx * twistCompress + twistShiftX,
     y: y + dyBreath,
+  };
+}
+
+/**
+ * Whether a part is a hanging spring hair tail (hair_tail_* or ponytail) whose head follow
+ * should fade along its length from root to tip.
+ */
+export function isSpringTailPart(partId: string): boolean {
+  return partId.startsWith('hair_tail_') || partId === 'ponytail';
+}
+
+/**
+ * Fade weight along a spring hair tail: 1 at root, 0.25 at tip (`1 - 0.75 * clamp(d/L, 0, 1)^1.2`).
+ */
+export function computeTailFollowWeight(distFromRoot: number, length: number): number {
+  if (length <= 1e-6) return 1;
+  const t = clamp(distFromRoot / length, 0, 1);
+  return 1 - 0.75 * Math.pow(t, 1.2);
+}
+
+/**
+ * Apply head turn (X/Y) and tilt (Z) to a hanging hair tail vertex so the root follows
+ * the head rigidly while the tip fades out and stays hanging instead of flying out.
+ */
+export function computeTailHeadTransform(
+  x: number,
+  y: number,
+  rootX: number,
+  rootY: number,
+  length: number,
+  faceCenterX: number,
+  faceCenterY: number,
+  faceRadius: number,
+  headPivotX: number,
+  headPivotY: number,
+  angleXDeg: number,
+  angleYDeg: number,
+  angleZDeg: number,
+  depth: number,
+): { x: number; y: number } {
+  const rootTurn = computeHeadTurnOffset(
+    rootX,
+    rootY,
+    faceCenterX,
+    faceCenterY,
+    faceRadius,
+    angleXDeg,
+    angleYDeg,
+    depth,
+  );
+  const rootMoved = computeHeadTilt(rootX + rootTurn.dx, rootY + rootTurn.dy, headPivotX, headPivotY, angleZDeg);
+  const rootDx = rootMoved.x - rootX;
+  const rootDy = rootMoved.y - rootY;
+
+  const vertTurn = computeHeadTurnOffset(
+    x,
+    y,
+    faceCenterX,
+    faceCenterY,
+    faceRadius,
+    angleXDeg,
+    angleYDeg,
+    depth,
+  );
+  const vertMoved = computeHeadTilt(x + vertTurn.dx, y + vertTurn.dy, headPivotX, headPivotY, angleZDeg);
+  const vertDx = vertMoved.x - x;
+  const vertDy = vertMoved.y - y;
+
+  const dist = Math.hypot(x - rootX, y - rootY);
+  const w = computeTailFollowWeight(dist, length);
+  return {
+    x: x + rootDx + (vertDx - rootDx) * w,
+    y: y + rootDy + (vertDy - rootDy) * w,
   };
 }
 

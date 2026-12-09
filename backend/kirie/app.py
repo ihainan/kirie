@@ -310,6 +310,7 @@ def create_app(
         def _update(rec: dict[str, Any]) -> None:
             rec["score"] = result["score"]
             rec["hasModel"] = True
+            rec["warnings"] = result.get("warnings", [])
             parts_state = rec.setdefault("parts", {})
             updated_ids = ["eye_left", "eye_right"] if regenerated_part == "eyes" else [regenerated_part]
             if regenerated_part == "eyes":
@@ -455,6 +456,8 @@ async def _execute_job(
                     "error": payload.get("error"),
                     "thumbnailUrl": None,
                 }
+            elif event == "duplicate_warnings":
+                rec["warnings"] = list(payload.get("warnings") or [])
 
         store.update_job(job_id, _apply)
         await store.bus.publish(job_id, event, payload)
@@ -507,6 +510,7 @@ async def _execute_job(
     def _mark_done(rec: dict[str, Any]) -> None:
         rec["status"] = "done"
         rec["score"] = result["score"]
+        rec["warnings"] = result.get("warnings", [])
         rec["hasModel"] = True
         rec["error"] = None
 

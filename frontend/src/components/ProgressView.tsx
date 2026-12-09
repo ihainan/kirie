@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 
-import { getJob, regeneratePart, type JobPartRecord, type JobRecord, type JobStepRecord } from '../api/client.ts';
+import {
+  getJob,
+  regeneratePart,
+  type DuplicateWarning,
+  type JobPartRecord,
+  type JobRecord,
+  type JobStepRecord,
+} from '../api/client.ts';
 import type { Messages } from '../i18n/messages.ts';
 import type { KirieSettings } from '../storage/settings.ts';
 
@@ -150,6 +157,11 @@ export function ProgressView({
         );
       });
 
+      source.addEventListener('duplicate_warnings', (ev) => {
+        const data = JSON.parse((ev as MessageEvent).data) as { warnings?: DuplicateWarning[] };
+        setJob((prev) => (prev ? { ...prev, warnings: data.warnings ?? [] } : prev));
+      });
+
       source.addEventListener('job_done', (ev) => {
         const data = JSON.parse((ev as MessageEvent).data) as JobRecord;
         setJob(data);
@@ -201,6 +213,13 @@ export function ProgressView({
   }
 
   const partEntries = Object.entries(job?.parts ?? {});
+  const warnings = job?.warnings ?? [];
+  const warningsByPart = new Map<string, DuplicateWarning[]>();
+  for (const w of warnings) {
+    const list = warningsByPart.get(w.part) ?? [];
+    list.push(w);
+    warningsByPart.set(w.part, list);
+  }
 
   return (
     <main className="progress-main">
@@ -242,6 +261,27 @@ export function ProgressView({
         </div>
       )}
 
+      {warnings.length > 0 && (
+        <section className="card-block" aria-label={t.warningsHeading}>
+          <h2>{t.warningsHeading}</h2>
+          <ul className="warnings-list">
+            {warnings.map((w, idx) => {
+              const partLabel = t.partNames[w.part] ?? w.part;
+              const dupLabel = t.partNames[w.duplicatedPart] ?? w.duplicatedPart;
+              const pct = Math.round(w.share * 100);
+              return (
+                <li key={`${w.part}-${w.duplicatedPart}-${idx}`} className="warning-item">
+                  <span>{partLabel}</span>
+                  <span className={w.fixed ? 'text-ok' : 'text-warn'}>
+                    {t.duplicateNote(dupLabel, pct, w.fixed)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       <section className="card-block">
         <h2>{t.stepsHeading}</h2>
         <ol className="steps-list">
@@ -256,7 +296,7 @@ export function ProgressView({
                 </div>
                 <div className="step-meta">
                   {rec?.elapsedMs !== undefined && <span>{formatElapsed(rec.elapsedMs)}</span>}
-                  <span className="step-state">{status}</span>
+                  <span className="step-state">{t.statusNames[status] ?? status}</span>
                 </div>
               </li>
             );
@@ -278,7 +318,7 @@ export function ProgressView({
                       className="part-thumb-img"
                     />
                   ) : (
-                    <span className="muted-text">{info.status}</span>
+                    <span className="muted-text">{t.statusNames[info.status] ?? info.status}</span>
                   )}
                 </div>
                 <div className="part-thumb-footer">
@@ -300,6 +340,18 @@ export function ProgressView({
                     </button>
                   </div>
                 )}
+                {(warningsByPart.get(partId) ?? []).map((w, idx) => (
+                  <div
+                    key={`${w.duplicatedPart}-${idx}`}
+                    className={`part-thumb-warning ${w.fixed ? 'text-ok' : 'text-warn'}`}
+                  >
+                    {t.duplicateNote(
+                      t.partNames[w.duplicatedPart] ?? w.duplicatedPart,
+                      Math.round(w.share * 100),
+                      w.fixed,
+                    )}
+                  </div>
+                ))}
               </div>
             ))}
           </div>

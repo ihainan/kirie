@@ -19,10 +19,10 @@ interface UploadViewProps {
   onDeleteJob: (jobId: string) => void;
 }
 
-function formatTimestamp(iso: string): string {
+function formatTimestamp(iso: string, locale: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(locale, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -173,7 +173,7 @@ export function UploadView({
                   </div>
                   <div className="job-meta">
                     <span>{statusLabel(job.status)}</span>
-                    <span>{formatTimestamp(job.createdAt)}</span>
+                    <span>{formatTimestamp(job.createdAt, t.dateLocale)}</span>
                   </div>
                 </div>
                 <div className="job-row-actions">

@@ -147,13 +147,15 @@ export function SettingsModal({ open, settings, t, onChange, onClose }: Settings
               <div className="model-check-row">
                 <span>{t.imageModel}</span>
                 <span className={testResult.imageModelExists ? 'text-ok' : 'text-warn'}>
-                  {draft.imageModel} ({testResult.imageModelExists ? t.modelFound : t.modelMissing})
+                  {draft.imageModel}
+                  {t.paren(testResult.imageModelExists ? t.modelFound : t.modelMissing)}
                 </span>
               </div>
               <div className="model-check-row">
                 <span>{t.llmModel}</span>
                 <span className={testResult.llmModelExists ? 'text-ok' : 'text-warn'}>
-                  {draft.llmModel} ({testResult.llmModelExists ? t.modelFound : t.modelMissing})
+                  {draft.llmModel}
+                  {t.paren(testResult.llmModelExists ? t.modelFound : t.modelMissing)}
                 </span>
               </div>
             </div>
@@ -161,7 +163,8 @@ export function SettingsModal({ open, settings, t, onChange, onClose }: Settings
             {testResult.models.length > 0 && (
               <div className="visible-models-section">
                 <div className="field-label">
-                  {t.visibleModels} ({testResult.models.length})
+                  {t.visibleModels}
+                  {t.paren(testResult.models.length)}
                 </div>
                 <ul className="visible-models-list">
                   {testResult.models.map((modelId) => (

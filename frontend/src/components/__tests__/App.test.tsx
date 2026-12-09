@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import App from '../../App.tsx';
+import { PlayerView } from '../PlayerView.tsx';
 import { ProgressView } from '../ProgressView.tsx';
 import { MESSAGES } from '../../i18n/messages.ts';
 import { DEFAULT_SETTINGS } from '../../storage/settings.ts';
@@ -185,5 +186,82 @@ describe('Kirie frontend', () => {
     expect(screen.getAllByText('Character is facing away.').length).toBeGreaterThan(0);
     expect(screen.getByText('No image returned')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  it('displays duplicate warnings in progress view and player part list, and keeps single-line mobile tab labels', async () => {
+    // Verify single-line tab labels in both English and Simplified Chinese
+    expect(MESSAGES.en.tabControls).toBe('Expressions');
+    expect(MESSAGES.zh.tabControls).toBe('表情');
+
+    const warnings = [
+      { part: 'front_hair', duplicatedPart: 'headwear', share: 0.77, afterShare: 0.04, fixed: true },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            id: 'job_warn_1',
+            status: 'done',
+            filename: 'hoodie.png',
+            createdAt: '2026-12-09T00:00:00Z',
+            updatedAt: '2026-12-09T00:00:05Z',
+            baseUrl: 'https://example.test',
+            imageModel: 'gemini-nano-banana-3',
+            llmModel: 'gemini-4-neon',
+            error: null,
+            nonRiggableReason: null,
+            steps: [],
+            parts: {
+              front_hair: { status: 'done', error: null, thumbnailUrl: '/api/jobs/job_warn_1/thumbnails/front_hair' },
+            },
+            warnings,
+            score: null,
+            analysisSummary: null,
+            hasModel: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+
+    const { unmount } = render(
+      <ProgressView
+        jobId="job_warn_1"
+        settings={{ ...DEFAULT_SETTINGS, locale: 'en' }}
+        t={MESSAGES.en}
+        onJobDone={vi.fn()}
+        onBack={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Layer overlap warnings')).toBeTruthy();
+    });
+    expect(screen.getAllByText(/regenerated automatically/).length).toBeGreaterThan(0);
+    unmount();
+
+    render(
+      <PlayerView
+        modelUrl="/api/jobs/job_warn_1/model/model.json"
+        title="hoodie.png"
+        jobId="job_warn_1"
+        settings={{ ...DEFAULT_SETTINGS, locale: 'en' }}
+        t={MESSAGES.en}
+        onBack={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+
+    // Open Parts tab and confirm warning appears on the part row
+    const partsTabs = screen.getAllByRole('tab', { name: 'Parts' });
+    fireEvent.click(partsTabs[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/copy of Headwear \(77% overlap\)/)).toBeTruthy();
+    });
+    // Verify toolbar controls including background selector and reset view are rendered
+    expect(screen.getByRole('combobox', { name: 'Background' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reset view' })).toBeTruthy();
   });
 });

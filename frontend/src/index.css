@@ -68,6 +68,7 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
@@ -564,6 +565,33 @@ select:focus-visible {
   color: var(--danger-text);
 }
 
+.part-thumb-warning {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.warnings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.warning-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 13px;
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;
@@ -670,6 +698,8 @@ select:focus-visible {
 .player-shell {
   flex: 1 1 auto;
   min-height: 0;
+  width: 100%;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -681,8 +711,11 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   flex-shrink: 0;
+  width: 100%;
+  max-width: 100%;
 }
 
 .toolbar-group {
@@ -692,9 +725,20 @@ select:focus-visible {
   min-width: 0;
 }
 
-.toolbar-scroll {
-  overflow-x: auto;
-  scrollbar-width: thin;
+.toolbar-primary {
+  flex: 0 1 auto;
+}
+
+.toolbar-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.toolbar-download-mobile {
+  display: none;
 }
 
 .toolbar-title {
@@ -703,6 +747,11 @@ select:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 180px;
+}
+
+.toolbar-bg-select {
+  min-width: 112px;
+  max-width: 100%;
 }
 
 .player-workspace {
@@ -737,7 +786,9 @@ select:focus-visible {
 
 .tab-btn {
   flex: 1 1 0;
+  min-width: 0;
   height: 38px;
+  padding: 0 8px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -745,6 +796,9 @@ select:focus-visible {
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -854,13 +908,24 @@ select:focus-visible {
 
 .part-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 4px;
   padding: 6px 8px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg);
+}
+
+.part-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.part-row-warning {
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .part-row-hidden {
@@ -926,15 +991,49 @@ select:focus-visible {
   display: none;
 }
 
-/* Tablet portrait (820x1180) and phone (390x844) */
+/* Tablet portrait (820x1180) and phone (390x844, 360x780) */
 @media (max-width: 960px) {
   .player-toolbar {
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
     padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .toolbar-primary {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   .toolbar-title {
-    max-width: 140px;
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .toolbar-download-mobile {
+    display: inline-flex;
+    margin-left: auto;
+  }
+
+  .toolbar-download-desktop {
+    display: none;
+  }
+
+  .toolbar-controls {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .toolbar-controls .toggle-btn,
+  .toolbar-controls .btn {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .toolbar-bg-select {
+    min-width: 96px;
+    font-size: 12px;
   }
 
   .player-workspace {
@@ -949,9 +1048,9 @@ select:focus-visible {
   .mobile-sheet {
     display: flex;
     flex-direction: column;
-    flex: 0 0 42%;
-    min-height: 220px;
-    max-height: 46vh;
+    flex: 0 0 40%;
+    min-height: 210px;
+    max-height: 44vh;
     background: var(--surface);
     border-top: 1px solid var(--border);
   }

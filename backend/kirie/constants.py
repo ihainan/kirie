@@ -24,6 +24,9 @@ HEAD_CROP_SIZE = 2048
 HEAD_CROP_MARGIN = 1.25
 EMPTY_PIXEL_THRESHOLD = 20
 CROP_MARGIN = 4
+DUPLICATE_OVERLAP_THRESHOLD = 0.5
+DUPLICATE_EDGE_BAND_PX = 6
+DUPLICATE_COLOR_DIFF_THRESHOLD = 12.0
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
 ALLOWED_IMAGE_FORMATS = frozenset({"PNG", "JPEG", "WEBP"})
 MAX_PART_CONCURRENCY = 4
@@ -181,12 +184,13 @@ def build_special_descriptions(present: dict[str, str]) -> dict[str, str]:
             "and complete the forehead skin that was under the bangs."
         ),
         "body": (
-            "neck, torso, arms, hands and clothes. Remove the head, all hair, and objects in front; "
-            "complete the clothes and shoulders hidden under the hair."
+            "neck, torso, arms, hands and clothes. Remove the head, all hair, headwear "
+            "(hoods count as headwear even when attached to clothing), front_object, and back_object; "
+            "complete the clothes and shoulders hidden under them."
         ),
         "back_hair": (
-            "only the hair mass behind the head (scalp back side), without separate tails/ponytails, "
-            "without bangs and side locks; complete the part hidden behind the face."
+            "only the hair mass behind the head (scalp back side), without headwear, without separate "
+            "tails/ponytails, without bangs and side locks; complete the part hidden behind the face."
         ),
         "eyes_closed": (
             "both eyes CLOSED: draw the character's two eyes gently closed (curved upper-lid lash lines "
@@ -207,3 +211,46 @@ def build_special_descriptions(present: dict[str, str]) -> dict[str, str]:
             + ". Only these objects; remove the character; complete the parts hidden behind the character."
         ),
     }
+
+
+def build_exclusion_clause(part_id: str, present: dict[str, str]) -> str:
+    """Build an explicit exclusion sentence listing other present layers that must not be drawn."""
+    if part_id == "background":
+        return ""
+
+    skip_self: set[str] = {part_id, "background"}
+    if part_id in ("eyes", "eyes_closed"):
+        skip_self.update({"eye_left", "eye_right", "eyes", "eyes_closed"})
+    elif part_id in ("mouth", "mouth_open"):
+        skip_self.update({"mouth", "mouth_open"})
+
+    exclusions: list[str] = []
+    # Prioritize key frequently-duplicated layers first, then remaining present layers
+    priority = [
+        "headwear",
+        "front_object",
+        "back_object",
+        "hair_tail_left",
+        "hair_tail_right",
+        "ponytail",
+        "front_hair",
+        "back_hair",
+    ]
+    ordered_ids: list[str] = []
+    for pid in priority:
+        if pid in present and pid not in skip_self:
+            ordered_ids.append(pid)
+    for pid in present:
+        if pid not in skip_self and pid not in ordered_ids:
+            ordered_ids.append(pid)
+
+    for pid in ordered_ids:
+        desc = present.get(pid, "").strip()
+        if part_id == "body" and pid == "headwear":
+            note = "hoods count as headwear even when attached to clothing"
+            desc = f"{desc} ({note})" if desc else note
+        exclusions.append(f"{pid} = {desc}" if desc else pid)
+
+    if not exclusions:
+        return ""
+    return "These are separate layers and must NOT appear in this image: " + "; ".join(exclusions) + "."

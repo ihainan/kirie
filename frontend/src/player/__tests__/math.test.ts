@@ -9,7 +9,10 @@ import {
   computeMeshGrid,
   computeMouthCrossfade,
   computeNeckFollowOffset,
+  computeTailFollowWeight,
+  computeTailHeadTransform,
   getExpressionTargets,
+  isSpringTailPart,
   sampleMotionCurve,
   sphericalFalloff,
   stepHairSpring,
@@ -115,5 +118,103 @@ describe('player math', () => {
     expect(sampleMotionCurve('hop', 1.5).active).toBe(false);
     expect(sampleMotionCurve('talk', 0.5).mouthOpen).toBeGreaterThan(0);
     expect(sampleMotionCurve('breeze', 1.0).wind).toBeGreaterThan(0);
+  });
+
+  it('hair tail follows head rigidly at root and fades along the tail so tip stays hanging', () => {
+    expect(isSpringTailPart('hair_tail_left')).toBe(true);
+    expect(isSpringTailPart('hair_tail_right')).toBe(true);
+    expect(isSpringTailPart('ponytail')).toBe(true);
+    expect(isSpringTailPart('back_hair')).toBe(false);
+
+    expect(computeTailFollowWeight(0, 1200)).toBeCloseTo(1, 5);
+    expect(computeTailFollowWeight(1200, 1200)).toBeCloseTo(0.25, 5);
+    expect(computeTailFollowWeight(600, 1200)).toBeCloseTo(1 - 0.75 * Math.pow(0.5, 1.2), 5);
+
+    // Demo-like geometry: root near top of head, tip hanging far below chin pivot
+    const rootX = 430;
+    const rootY = 150;
+    const tipX = 430;
+    const tipY = 1450;
+    const length = 1300;
+    const faceCenterX = 768;
+    const faceCenterY = 464;
+    const faceRadius = 320;
+    const headPivotX = 768;
+    const headPivotY = 727;
+    const angleX = 12;
+    const angleY = 5;
+    const angleZ = 20;
+    const depth = -0.3;
+
+    // 1. Root vertex must move identically to the rigid head transform
+    const rootResult = computeTailHeadTransform(
+      rootX,
+      rootY,
+      rootX,
+      rootY,
+      length,
+      faceCenterX,
+      faceCenterY,
+      faceRadius,
+      headPivotX,
+      headPivotY,
+      angleX,
+      angleY,
+      angleZ,
+      depth,
+    );
+    const rootTurn = computeHeadTurnOffset(rootX, rootY, faceCenterX, faceCenterY, faceRadius, angleX, angleY, depth);
+    const rootRigid = computeHeadTilt(rootX + rootTurn.dx, rootY + rootTurn.dy, headPivotX, headPivotY, angleZ);
+    expect(rootResult.x).toBeCloseTo(rootRigid.x, 5);
+    expect(rootResult.y).toBeCloseTo(rootRigid.y, 5);
+
+    // 2. Tip vertex must move much less relative to root than rigid head rotation would
+    const tipResult = computeTailHeadTransform(
+      tipX,
+      tipY,
+      rootX,
+      rootY,
+      length,
+      faceCenterX,
+      faceCenterY,
+      faceRadius,
+      headPivotX,
+      headPivotY,
+      angleX,
+      angleY,
+      angleZ,
+      depth,
+    );
+    const tipTurn = computeHeadTurnOffset(tipX, tipY, faceCenterX, faceCenterY, faceRadius, angleX, angleY, depth);
+    const tipRigid = computeHeadTilt(tipX + tipTurn.dx, tipY + tipTurn.dy, headPivotX, headPivotY, angleZ);
+
+    const rigidSwingFromRoot = Math.hypot((tipRigid.x - tipX) - (rootRigid.x - rootX), (tipRigid.y - tipY) - (rootRigid.y - rootY));
+    const fadedSwingFromRoot = Math.hypot((tipResult.x - tipX) - (rootResult.x - rootX), (tipResult.y - tipY) - (rootResult.y - rootY));
+    expect(fadedSwingFromRoot).toBeCloseTo(rigidSwingFromRoot * 0.25, 3);
+    expect(fadedSwingFromRoot).toBeLessThan(rigidSwingFromRoot * 0.3);
+  });
+
+  it('doubled body lean and twist produce noticeable displacement with consistent neck follow', () => {
+    const centerX = 768;
+    const waistY = 1400;
+    const neckY = 800;
+    const span = waistY - neckY;
+
+    const neckDeformed = computeBodyDeform(centerX, neckY, centerX, waistY, neckY, 10, 0, 0);
+    const expectedShear = Math.sin((10 * Math.PI) / 180) * span * 0.9;
+    expect(neckDeformed.x - centerX).toBeCloseTo(expectedShear, 3);
+    expect(neckDeformed.x - centerX).toBeGreaterThan(80); // noticeable lean at full bodyX=10
+
+    // Neck follow matches body deformation at (centerX, neckY)
+    const neckFollow = computeNeckFollowOffset(centerX, waistY, neckY, 10, 8, 0.5);
+    const bodyAtNeck = computeBodyDeform(centerX, neckY, centerX, waistY, neckY, 10, 8, 0.5);
+    expect(neckFollow.dx).toBeCloseTo(bodyAtNeck.x - centerX, 5);
+    expect(neckFollow.dy).toBeCloseTo(bodyAtNeck.y - neckY, 5);
+
+    // Body Z twist compresses turning side by 18% at neck weight=1
+    const rightShoulder = computeBodyDeform(centerX + 200, neckY, centerX, waistY, neckY, 0, 10, 0);
+    const leftShoulder = computeBodyDeform(centerX - 200, neckY, centerX, waistY, neckY, 0, 10, 0);
+    // Right side (rx > 0 with positive twist) compressed inward compared to left side
+    expect(rightShoulder.x - (centerX + 200)).toBeLessThan(leftShoulder.x - (centerX - 200));
   });
 });

@@ -580,3 +580,186 @@ async def test_production_static_serving(tmp_path: Path) -> None:
 
         r_api_404 = await client.get("/api/does-not-exist")
         assert r_api_404.status_code == 404
+
+
+class DuplicateTestFakeGeminiServer(FakeGeminiServer):
+    """Fake server where body duplicates headwear on attempt 1 and fixes it on retry,
+    while back_hair under front_hair has different dark strand detail (must not trigger)."""
+
+    def __init__(self) -> None:
+        super().__init__(riggable=True, inject_faults=False)
+        self.part_prompts: dict[str, list[str]] = defaultdict(list)
+
+    def start(self) -> None:
+        parent = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self) -> None:
+                if self.headers.get("x-goog-api-key") != TEST_API_KEY:
+                    self._send_json(401, {"error": {"message": "Invalid API key"}})
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                gen_cfg = body.get("generationConfig") or {}
+
+                if gen_cfg.get("responseMimeType") == "application/json":
+                    analysis = {
+                        "riggable": True,
+                        "reason": "Clean front view hoodie character.",
+                        "view": "front",
+                        "framing": "upper_body",
+                        "head_box": [0.28, 0.08, 0.72, 0.48],
+                        "parts": [
+                            {"id": "back_hair", "desc": "dark hair behind the head"},
+                            {"id": "body", "desc": "navy hoodie torso and sleeves"},
+                            {"id": "face_base", "desc": "face skin"},
+                            {"id": "front_hair", "desc": "dark bangs with blue highlight"},
+                            {"id": "headwear", "desc": "penguin hood with yellow badge"},
+                        ],
+                        "keypoints": {
+                            "head_pivot": [0.5, 0.42],
+                            "eye_left_center": [0.57, 0.28],
+                            "eye_right_center": [0.43, 0.28],
+                            "mouth_center": [0.5, 0.36],
+                            "neck_base": [0.5, 0.48],
+                            "chest_center": [0.5, 0.65],
+                        },
+                    }
+                    self._send_json(
+                        200,
+                        {"candidates": [{"content": {"parts": [{"text": json.dumps(analysis)}]}}]},
+                    )
+                    return
+
+                parts = body["contents"][0]["parts"]
+                prompt_text = next((p["text"] for p in parts if "text" in p), "")
+                m_part = re.search(r"Requested part:\s*([a-z0-9_]+)\s*=", prompt_text)
+                part_id = m_part.group(1) if m_part else "unknown"
+                m_hex = re.search(r"#([0-9A-Fa-f]{6})", prompt_text)
+                key_rgb = (
+                    (int(m_hex.group(1)[0:2], 16), int(m_hex.group(1)[2:4], 16), int(m_hex.group(1)[4:6], 16))
+                    if m_hex
+                    else (0, 255, 0)
+                )
+
+                with parent.lock:
+                    parent.image_calls += 1
+                    parent.part_attempts[part_id] += 1
+                    attempt = parent.part_attempts[part_id]
+                    parent.part_prompts[part_id].append(prompt_text)
+
+                size = (2048, 2048) if part_id == "face_base" else (1536, 2048)
+                w, h = size
+                img = Image.new("RGB", size, key_rgb)
+                draw = ImageDraw.Draw(img)
+
+                if part_id == "headwear":
+                    draw.rectangle((int(w * 0.25), int(h * 0.06), int(w * 0.75), int(h * 0.44)), fill=(35, 45, 75))
+                    draw.ellipse((int(w * 0.52), int(h * 0.14), int(w * 0.66), int(h * 0.26)), fill=(235, 175, 55))
+                elif part_id == "body":
+                    # Torso always present
+                    draw.rectangle((int(w * 0.22), int(h * 0.48), int(w * 0.78), int(h * 0.94)), fill=(45, 65, 115))
+                    if attempt == 1:
+                        # Erroneously duplicate the penguin hood + badge on first attempt
+                        draw.rectangle((int(w * 0.25), int(h * 0.06), int(w * 0.75), int(h * 0.44)), fill=(35, 45, 75))
+                        draw.ellipse((int(w * 0.52), int(h * 0.14), int(w * 0.66), int(h * 0.26)), fill=(235, 175, 55))
+                elif part_id == "back_hair":
+                    # Completed dark hair mass behind face/bangs (darker smooth fill)
+                    draw.rectangle((int(w * 0.28), int(h * 0.12), int(w * 0.72), int(h * 0.48)), fill=(18, 16, 24))
+                elif part_id == "front_hair":
+                    # Dark bangs with distinct brighter strand details (color diff >= 12 from back_hair)
+                    draw.rectangle((int(w * 0.30), int(h * 0.14), int(w * 0.70), int(h * 0.32)), fill=(48, 42, 62))
+                    for sx in range(int(w * 0.32), int(w * 0.68), 40):
+                        draw.rectangle((sx, int(h * 0.14), sx + 18, int(h * 0.32)), fill=(68, 58, 86))
+                else:
+                    draw.ellipse((int(w * 0.2), int(h * 0.2), int(w * 0.8), int(h * 0.8)), fill=(242, 212, 198))
+
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                self._send_json(
+                    200,
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "inlineData": {
+                                                "mimeType": "image/png",
+                                                "data": base64.b64encode(buf.getvalue()).decode("ascii"),
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                )
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = self._server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{port}/v1beta"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_body_containing_headwear_triggers_single_regeneration(tmp_path: Path) -> None:
+    fake = DuplicateTestFakeGeminiServer()
+    fake.start()
+    try:
+        app = create_app(data_dir=tmp_path, client_factory=_fast_client_factory, serve_static=False)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r_create = await client.post(
+                "/api/jobs",
+                files={"image": ("hoodie.png", _make_sample_character_bytes((300, 400)), "image/png")},
+                data={
+                    "baseUrl": fake.base_url,
+                    "imageModel": "gemini-nano-banana-3",
+                    "llmModel": "gemini-4-neon",
+                },
+                headers={"X-Api-Key": TEST_API_KEY},
+            )
+            assert r_create.status_code == 200
+            job_id = r_create.json()["id"]
+
+            sse_chunks: list[str] = []
+            async with client.stream("GET", f"/api/jobs/{job_id}/events") as resp:
+                assert resp.status_code == 200
+                async for text in resp.aiter_text():
+                    sse_chunks.append(text)
+            events = _parse_sse_events("".join(sse_chunks))
+            assert any(ev == "duplicate_warnings" for ev, _ in events)
+            assert any(ev == "job_done" for ev, _ in events)
+
+            # body must have been regenerated exactly once (initial + 1 duplicate retry)
+            assert fake.part_attempts["body"] == 2
+            assert "headwear" in fake.part_prompts["body"][1]
+            assert "CORRECTION" in fake.part_prompts["body"][1]
+
+            # back_hair under front_hair with different strand detail must NOT trigger retry
+            assert fake.part_attempts["back_hair"] == 1
+
+            # Warnings persisted in job.json
+            r_job = await client.get(f"/api/jobs/{job_id}")
+            job = r_job.json()
+            warnings = job["warnings"]
+            assert len(warnings) == 1
+            assert warnings[0]["part"] == "body"
+            assert warnings[0]["duplicatedPart"] == "headwear"
+            assert warnings[0]["share"] > 0.5
+            assert warnings[0]["fixed"] is True
+    finally:
+        fake.stop()
